@@ -36,7 +36,7 @@ WidgetMetadata = {
   description: "SMDL Rex 版：爱看 / 金牌 / 热播 / 懂片帝 / 豆瓣推荐 / CMS 采集 / 木偶 / 玩偶（网盘），点进模块可设置全局参数和网盘 Cookie。仅供个人实测。",
   author: "Darklessing (SMDL) / Rex 转换",
   site: "https://github.com/Darklessing/catvod",
-  version: "1.3.0",
+  version: "1.3.1",
   requiredVersion: "0.0.1",
   detailCacheDuration: 60,
   globalParams: [
@@ -142,6 +142,18 @@ WidgetMetadata = {
       description: "木偶/玩偶播 115 链接要用。浏览器登录 115.com 后复制整段 Cookie（要含 UID/CID/SEID）粘进来；不填则 115 分集列不出来",
       value: "",
       placeholders: [{ title: "未填写", value: "" }],
+    },
+    {
+      name: "tgChannels",
+      title: "TG 频道",
+      type: "input",
+      description: "填你自己的 TG 频道用户名（t.me/ 后面那串，如 Quark_Movies），多个用逗号或空格分开，最多取前 10 个；也可直接粘 https://t.me/频道名 或 @频道名。留空用预置频道。填了之后：TG频道入口选「我的频道」会合并拉这些频道的最新资源，TG搜和聚合搜索也优先搜这些频道",
+      value: "",
+      placeholders: [
+        { title: "预置频道", value: "" },
+        { title: "示例：两个频道", value: "Quark_Movies,NewQuark" },
+        { title: "示例：粘链接", value: "https://t.me/Quark_Movies" },
+      ],
     },
   ],
   modules: [
@@ -343,7 +355,7 @@ WidgetMetadata = {
     {
       id: "loadTgChannelList",
       title: "TG频道 [网盘]",
-      description: "TG 公开频道最新网盘资源，播放需在全局参数填网盘 Cookie（未真机验证）",
+      description: "TG 公开频道最新网盘资源；选「我的频道」用全局参数「TG 频道」里填的频道（没填则用 Quark_Movies），播放需填网盘 Cookie（未真机验证）",
       functionName: "loadTgChannelList",
       cacheDuration: 1800,
       params: [
@@ -351,8 +363,9 @@ WidgetMetadata = {
           name: "category",
           title: "频道",
           type: "enumeration",
-          value: "Quark_Movies",
+          value: "__custom__",
           enumOptions: [
+            { title: "我的频道（参数里填的）", value: "__custom__" },
             { title: "Quark_Movies", value: "Quark_Movies" },
             { title: "NewQuark", value: "NewQuark" },
             { title: "alyp_1", value: "alyp_1" },
@@ -440,7 +453,7 @@ function smdlNormalizeBase(url, fallback) {
    因为 loadDetail 只拿到 link 字符串，拿不到全局参数。 */
 function smdlSaveSettings(params) {
   if (!params || typeof params !== "object") return;
-  var keys = ["qualityLabel", "manualDomain", "customCmsApi", "defaultSite", "aggregateSearch", "prefetchCount", "quarkCookie", "baiduCookie", "pan115Cookie"];
+  var keys = ["qualityLabel", "manualDomain", "customCmsApi", "defaultSite", "aggregateSearch", "prefetchCount", "quarkCookie", "baiduCookie", "pan115Cookie", "tgChannels"];
   var picked = {};
   var has = false;
   for (var i = 0; i < keys.length; i++) {
@@ -468,6 +481,7 @@ function smdlSettings(params) {
     quarkCookie: "",
     baiduCookie: "",
     pan115Cookie: "",
+    tgChannels: "",
   };
   try {
     if (typeof Widget !== "undefined" && Widget.storage && typeof Widget.storage.get === "function") {
@@ -479,7 +493,7 @@ function smdlSettings(params) {
     }
   } catch (e) {}
   if (params && typeof params === "object") {
-    var keys = ["qualityLabel", "manualDomain", "customCmsApi", "defaultSite", "aggregateSearch", "prefetchCount", "quarkCookie", "baiduCookie", "pan115Cookie"];
+    var keys = ["qualityLabel", "manualDomain", "customCmsApi", "defaultSite", "aggregateSearch", "prefetchCount", "quarkCookie", "baiduCookie", "pan115Cookie", "tgChannels"];
     for (var i = 0; i < keys.length; i++) {
       if (params[keys[i]] != null) s[keys[i]] = smdlStr(params[keys[i]]);
     }
@@ -2456,6 +2470,37 @@ var TG_CHANNELS = [
 ];
 var TGSOU_SERVICE = "https://tgsou.252035.xyz/";
 
+/* 清洗用户填的 TG 频道：去掉 @、t.me 链接前缀、空白和重复，
+   只留合法频道用户名（字母/数字/下划线） */
+function tgParseChannelsInput(raw) {
+  var out = [];
+  var seen = {};
+  smdlStr(raw).split(/[\s,，;；、|]+/).forEach(function (part) {
+    var ch = part.trim()
+      .replace(/^https?:\/\/(?:t\.me|telegram\.me)\//i, "")
+      .replace(/^(?:t\.me|telegram\.me)\//i, "")
+      .replace(/^@+/, "")
+      .split(/[/?#]/)[0]
+      .trim();
+    if (!/^[A-Za-z0-9_]{3,64}$/.test(ch)) return;
+    var key = ch.toLowerCase();
+    if (seen[key]) return;
+    seen[key] = 1;
+    out.push(ch);
+  });
+  return out;
+}
+
+function tgUserChannels(settings) {
+  return tgParseChannelsInput(settings && settings.tgChannels);
+}
+
+/* 用户填了用用户的，没填用预置 */
+function tgEffectiveChannels(settings) {
+  var user = tgUserChannels(settings);
+  return user.length ? user : TG_CHANNELS.slice();
+}
+
 function tgItem(payload, genreTitle) {
   return {
     id: payload.id,
@@ -2519,7 +2564,7 @@ function tgMinPostId(html) {
   return ids.length ? Math.min.apply(null, ids) : 0;
 }
 
-async function tgChannelList(channel, page) {
+async function tgChannelList(channel, page, genreTitle) {
   var ch = smdlStr(channel).trim() || "Quark_Movies";
   var html = await tgFetchHtml("https://t.me/s/" + encodeURIComponent(ch));
   var p = Math.max(1, page || 1);
@@ -2531,11 +2576,41 @@ async function tgChannelList(channel, page) {
     );
     p--;
   }
-  return tgParseMessages(html, ch, "TG频道 [网盘]");
+  return tgParseMessages(html, ch, genreTitle || "TG频道 [网盘]");
 }
 
-async function tgDirectSearch(keyword, genreTitle) {
-  var channels = TG_CHANNELS.slice(0, 8);
+/* 「我的频道」：合并拉用户填的频道（最多 10 个）最新资源；
+   没填则退回预置的 Quark_Movies */
+async function tgCustomChannelList(settings, page) {
+  var user = tgUserChannels(settings).slice(0, 10);
+  if (!user.length) return tgChannelList("Quark_Movies", page);
+  var jobs = user.map(function (ch) {
+    return tgChannelList(ch, page, "TG频道 · " + ch)
+      .catch(function (e) { return { __tgError: e }; });
+  });
+  var results = await Promise.all(jobs);
+  var merged = [];
+  var seen = {};
+  var firstError = null;
+  results.forEach(function (list) {
+    if (list && list.__tgError) {
+      if (!firstError) firstError = list.__tgError;
+      return;
+    }
+    (list || []).forEach(function (it) {
+      if (it && it.link && !seen[it.link]) {
+        seen[it.link] = 1;
+        merged.push(it);
+      }
+    });
+  });
+  if (!merged.length && firstError) throw firstError;
+  return merged;
+}
+
+async function tgDirectSearch(keyword, genreTitle, settings) {
+  var user = tgUserChannels(settings);
+  var channels = user.length ? user.slice(0, 10) : TG_CHANNELS.slice(0, 8);
   var jobs = channels.map(function (ch) {
     return tgFetchHtml(
       "https://t.me/s/" + encodeURIComponent(ch) + "?q=" + encodeURIComponent(keyword)
@@ -2583,15 +2658,15 @@ function tgsouParseResults(data) {
   return items;
 }
 
-async function tgsouSearch(keyword) {
+async function tgsouSearch(keyword, settings) {
   try {
-    var url = TGSOU_SERVICE + "?channelUsername=" + TG_CHANNELS.join(",") +
+    var url = TGSOU_SERVICE + "?channelUsername=" + tgEffectiveChannels(settings).join(",") +
       "&pic=true&keyword=" + encodeURIComponent(keyword);
     var resp = await Widget.http.get(url, { headers: { "User-Agent": SMDL_UA } });
     var items = tgsouParseResults(smdlParseData(resp));
     if (items.length) return items;
   } catch (e) {}
-  return tgDirectSearch(keyword, "TG搜 [网盘]");
+  return tgDirectSearch(keyword, "TG搜 [网盘]", settings);
 }
 
 async function tgDetail(settings, payload) {
@@ -2619,8 +2694,8 @@ async function loadDefaultList(params) {
   if (settings.defaultSite === "cms") return cmsList(settings, "", page);
   if (settings.defaultSite === "muou") return muouList("1", page);
   if (settings.defaultSite === "wogg") return woggList("1", page);
-  if (settings.defaultSite === "tgsou") return tgsouSearch("电影");
-  if (settings.defaultSite === "tgchannel") return tgChannelList("Quark_Movies", page);
+  if (settings.defaultSite === "tgsou") return tgsouSearch("电影", settings);
+  if (settings.defaultSite === "tgchannel") return tgCustomChannelList(settings, page);
   return ikanbotList(settings, "movie", page);
 }
 
@@ -2685,14 +2760,20 @@ async function loadWoggList(params) {
 async function loadTgsouList(params) {
   params = params || {};
   smdlSaveSettings(params);
-  return tgsouSearch(smdlStr(params.category) || "电影");
+  var settings = smdlSettings(params);
+  return tgsouSearch(smdlStr(params.category) || "电影", settings);
 }
 
 async function loadTgChannelList(params) {
   params = params || {};
   smdlSaveSettings(params);
+  var settings = smdlSettings(params);
   var page = Math.max(1, parseInt(params.page, 10) || 1);
-  return tgChannelList(smdlStr(params.category) || "Quark_Movies", page);
+  var category = smdlStr(params.category);
+  if (!category || category === "__custom__") {
+    return tgCustomChannelList(settings, page);
+  }
+  return tgChannelList(category, page);
 }
 
 async function search(params) {
@@ -2709,8 +2790,8 @@ async function search(params) {
     if (settings.defaultSite === "cms") return cmsSearch(settings, keyword);
     if (settings.defaultSite === "muou") return muouSearch(keyword);
     if (settings.defaultSite === "wogg") return woggSearch(keyword);
-    if (settings.defaultSite === "tgsou") return tgsouSearch(keyword);
-    if (settings.defaultSite === "tgchannel") return tgDirectSearch(keyword, "TG频道 [网盘]");
+    if (settings.defaultSite === "tgsou") return tgsouSearch(keyword, settings);
+    if (settings.defaultSite === "tgchannel") return tgDirectSearch(keyword, "TG频道 [网盘]", settings);
     return ikanbotSearch(settings, keyword);
   }
   var jobs = [
@@ -2722,7 +2803,7 @@ async function search(params) {
     doubanSearch(keyword).catch(function () { return []; }),
     muouSearch(keyword).catch(function () { return []; }),
     woggSearch(keyword).catch(function () { return []; }),
-    tgsouSearch(keyword).catch(function () { return []; }),
+    tgsouSearch(keyword, settings).catch(function () { return []; }),
   ];
   var results = await Promise.all(jobs);
   var merged = [];
