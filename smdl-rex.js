@@ -17,11 +17,15 @@
  *   - 豆瓣推荐 douban [推荐]：豆瓣公开榜单/搜索接口（实测返回），
  *     只有榜单信息、没有播放地址，详情页会说明。
  *
- * SMDL 其余站点未包含，原因见仓库说明/报告：网盘站与网盘搜索站需要
- * 夸克/百度/115 等账号 Cookie + 网盘转存/直链驱动（且 Rex 无本地代理）；
- * 瓜子/橘枳/皮库/小鹿/小鸡/咕噜等是加密 App 协议（RSA/ECDH/AES/
- * protobuf 会话），纯 JS 复刻成本高且未验证；Bili 播放是 DASH 音视频
- * 分离需本地代理合并；直播需本地代理转封装。
+ * v1.2.0 新增网盘站：
+ *   - 木偶 muou / 玩偶 wogg [网盘]：站点列表/搜索/详情，详情提取
+ *     网盘分享链接，模块内夸克/百度/115 驱动列文件、转存、取直链。
+ *     需要在全局参数填对应网盘 Cookie，未真机验证。
+ *
+ * SMDL 其余站点未包含：瓜子/橘枳/皮库/小鹿/小鸡/咕噜等是加密 App
+ * 协议（RSA/ECDH/AES/protobuf 会话），纯 JS 复刻成本高且未验证；
+ * Bili 播放是 DASH 音视频分离需本地代理合并；直播需本地代理转封装；
+ * UC/阿里/123 等网盘链接暂只提示不支持。
  *
  * 仅供个人实测学习，请勿公开分发或商用。
  */
@@ -29,10 +33,10 @@
 WidgetMetadata = {
   id: "catvod.smdl.rex",
   title: "SMDL 神秘猫源",
-  description: "SMDL 可转换影视站 Rex 版：爱看 / 金牌 / 热播 / 懂片帝 / 豆瓣推荐 / CMS 采集，点进模块可设置全局参数。仅供个人实测。",
+  description: "SMDL Rex 版：爱看 / 金牌 / 热播 / 懂片帝 / 豆瓣推荐 / CMS 采集 / 木偶 / 玩偶（网盘），点进模块可设置全局参数和网盘 Cookie。仅供个人实测。",
   author: "Darklessing (SMDL) / Rex 转换",
   site: "https://github.com/Darklessing/catvod",
-  version: "1.1.0",
+  version: "1.2.0",
   requiredVersion: "0.0.1",
   detailCacheDuration: 60,
   globalParams: [
@@ -84,13 +88,15 @@ WidgetMetadata = {
         { title: "懂片帝 [影视]", value: "dongpiandi" },
         { title: "豆瓣推荐", value: "douban" },
         { title: "CMS 采集", value: "cms" },
+        { title: "木偶 [网盘]", value: "muou" },
+        { title: "玩偶 [网盘]", value: "wogg" },
       ],
     },
     {
       name: "aggregateSearch",
       title: "是否启用聚合搜索",
       type: "enumeration",
-      description: "启用时搜索同时查爱看、金牌、热播、懂片帝、豆瓣、CMS 并合并结果；关闭时只查默认站点",
+      description: "启用时搜索同时查爱看、金牌、热播、懂片帝、豆瓣、CMS、木偶、玩偶并合并结果；关闭时只查默认站点",
       value: "enable",
       enumOptions: [
         { title: "启用", value: "enable" },
@@ -110,6 +116,30 @@ WidgetMetadata = {
         { title: "5 个", value: "5" },
         { title: "10 个", value: "10" },
       ],
+    },
+    {
+      name: "quarkCookie",
+      title: "夸克 Cookie",
+      type: "input",
+      description: "木偶/玩偶播夸克链接要用。浏览器登录 pan.quark.cn 后复制整段 Cookie（要含 __puus）粘进来；不填则夸克分集列不出来",
+      value: "",
+      placeholders: [{ title: "未填写", value: "" }],
+    },
+    {
+      name: "baiduCookie",
+      title: "百度 Cookie",
+      type: "input",
+      description: "木偶/玩偶播百度链接要用。浏览器登录 pan.baidu.com 后复制整段 Cookie（要含 BDUSS）粘进来；不填则百度分集列不出来",
+      value: "",
+      placeholders: [{ title: "未填写", value: "" }],
+    },
+    {
+      name: "pan115Cookie",
+      title: "115 Cookie",
+      type: "input",
+      description: "木偶/玩偶播 115 链接要用。浏览器登录 115.com 后复制整段 Cookie（要含 UID/CID/SEID）粘进来；不填则 115 分集列不出来",
+      value: "",
+      placeholders: [{ title: "未填写", value: "" }],
     },
   ],
   modules: [
@@ -242,6 +272,50 @@ WidgetMetadata = {
       ],
     },
     {
+      id: "loadMuouList",
+      title: "木偶 [网盘]",
+      description: "木偶网盘站列表，播放需在全局参数填网盘 Cookie（未真机验证）",
+      functionName: "loadMuouList",
+      cacheDuration: 1800,
+      params: [
+        {
+          name: "category",
+          title: "分类",
+          type: "enumeration",
+          value: "1",
+          enumOptions: [
+            { title: "电影", value: "1" },
+            { title: "电视剧", value: "2" },
+            { title: "综艺", value: "3" },
+            { title: "动漫", value: "4" },
+          ],
+        },
+        { name: "page", title: "页码", type: "page" },
+      ],
+    },
+    {
+      id: "loadWoggList",
+      title: "玩偶 [网盘]",
+      description: "玩偶网盘站列表，播放需在全局参数填网盘 Cookie（未真机验证）",
+      functionName: "loadWoggList",
+      cacheDuration: 1800,
+      params: [
+        {
+          name: "category",
+          title: "分类",
+          type: "enumeration",
+          value: "1",
+          enumOptions: [
+            { title: "电影", value: "1" },
+            { title: "电视剧", value: "2" },
+            { title: "综艺", value: "3" },
+            { title: "动漫", value: "4" },
+          ],
+        },
+        { name: "page", title: "页码", type: "page" },
+      ],
+    },
+    {
       id: "loadResource",
       title: "加载资源",
       functionName: "loadResource",
@@ -313,7 +387,7 @@ function smdlNormalizeBase(url, fallback) {
    因为 loadDetail 只拿到 link 字符串，拿不到全局参数。 */
 function smdlSaveSettings(params) {
   if (!params || typeof params !== "object") return;
-  var keys = ["qualityLabel", "manualDomain", "customCmsApi", "defaultSite", "aggregateSearch", "prefetchCount"];
+  var keys = ["qualityLabel", "manualDomain", "customCmsApi", "defaultSite", "aggregateSearch", "prefetchCount", "quarkCookie", "baiduCookie", "pan115Cookie"];
   var picked = {};
   var has = false;
   for (var i = 0; i < keys.length; i++) {
@@ -338,6 +412,9 @@ function smdlSettings(params) {
     defaultSite: "ikanbot",
     aggregateSearch: "enable",
     prefetchCount: "3",
+    quarkCookie: "",
+    baiduCookie: "",
+    pan115Cookie: "",
   };
   try {
     if (typeof Widget !== "undefined" && Widget.storage && typeof Widget.storage.get === "function") {
@@ -349,7 +426,7 @@ function smdlSettings(params) {
     }
   } catch (e) {}
   if (params && typeof params === "object") {
-    var keys = ["qualityLabel", "manualDomain", "customCmsApi", "defaultSite", "aggregateSearch", "prefetchCount"];
+    var keys = ["qualityLabel", "manualDomain", "customCmsApi", "defaultSite", "aggregateSearch", "prefetchCount", "quarkCookie", "baiduCookie", "pan115Cookie"];
     for (var i = 0; i < keys.length; i++) {
       if (params[keys[i]] != null) s[keys[i]] = smdlStr(params[keys[i]]);
     }
@@ -1475,6 +1552,828 @@ function doubanDetail(vodId, title) {
   };
 }
 
+/* ---------------- 网盘站 木偶 muou / 玩偶 wogg + 网盘驱动 ----------------
+ * 站点抓取与驱动逻辑拆自 SMDL index.js 的 muou/wogg 站点及内置
+ * 夸克/百度/115 驱动后重写。播放链路需要用户自己的网盘 Cookie
+ * （全局参数里填），无真实 Cookie 未真机验证：站点域名、详情页
+ * 链接提取、转存/直链接口是最可能要按报错修的环节。
+ * Cookie 会随全局参数存进 Widget.storage（明文），仅供个人使用。 */
+
+var MUOU_BASES = [
+  "http://www.muoua.top",
+  "http://333.333291.xyz",
+  "https://666.666291.xyz",
+  "https://mo.666291.xyz",
+  "https://mo.muouso.fun",
+];
+var WOGG_BASES = [
+  "https://wogg.xxooo.cf",
+  "https://wogg.333232.xyz",
+  "https://woggpan.333232.xyz",
+  "https://wogg.heshiheng.top",
+  "https://www.wogg.one",
+  "https://www.wogg.lol",
+];
+var PAN_SITE_HEADERS = {
+  "User-Agent": SMDL_UA,
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+};
+var panBaseCache = {};
+
+async function panSiteFetch(siteKey, bases, path) {
+  var order = bases.slice();
+  if (panBaseCache[siteKey]) {
+    order = [panBaseCache[siteKey]].concat(
+      bases.filter(function (b) { return b !== panBaseCache[siteKey]; })
+    );
+  }
+  var lastErr = null;
+  for (var i = 0; i < order.length; i++) {
+    try {
+      var resp = await Widget.http.get(order[i] + path, {
+        headers: Object.assign({}, PAN_SITE_HEADERS, { Referer: order[i] + "/" }),
+      });
+      var html = smdlStr(smdlParseData(resp));
+      if (html && /module-(item|search-item|row-info)|page-title/.test(html)) {
+        panBaseCache[siteKey] = order[i];
+        return { base: order[i], html: html };
+      }
+      lastErr = new Error("页面无内容");
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw new Error(
+    (siteKey === "muou" ? "木偶" : "玩偶") +
+      "站点域名都打不开（可能域名已换）：" + (lastErr ? lastErr.message : "")
+  );
+}
+
+function panSiteAbsUrl(base, url) {
+  var u = smdlStr(url).trim();
+  if (!u) return "";
+  if (u.indexOf("/img.php?url=") === 0) return decodeURIComponent(u.slice(13));
+  if (/^https?:\/\//i.test(u)) return u;
+  if (u.indexOf("//") === 0) return "https:" + u;
+  return base + (u.charAt(0) === "/" ? u : "/" + u);
+}
+
+function panSiteParseItems(siteKey, base, html) {
+  var siteName = siteKey === "muou" ? "木偶" : "玩偶";
+  var items = [];
+  var seen = {};
+  var chunks = html.split(/module-(?:search-)?item(?=["\s>])/);
+  for (var i = 1; i < chunks.length; i++) {
+    var chunk = chunks[i].slice(0, 4000);
+    var hrefM =
+      /href="([^"]*(?:voddetail\/|vod\/detail\/id\/)[^"]*)"/.exec(chunk) ||
+      /href="(\/[^"]*\.html)"/.exec(chunk);
+    if (!hrefM) continue;
+    var href = hrefM[1];
+    var idM = /voddetail\/([^".]+)\.html/.exec(href) || /vod\/detail\/id\/(\d+)/.exec(href);
+    var vodId = idM ? idM[1] : href;
+    if (seen[vodId]) continue;
+    var titleM =
+      /class="video-serial"[^>]*title="([^"]+)"/.exec(chunk) ||
+      /<h3[^>]*>\s*<a[^>]*title="([^"]+)"/.exec(chunk) ||
+      /<img[^>]*alt="([^"]+)"/.exec(chunk) ||
+      /title="([^"]+)"/.exec(chunk);
+    var title = titleM ? smdlStripTags(titleM[1]) : "";
+    if (!title) continue;
+    var picM = /<img[^>]*(?:data-src|src)="([^"]+)"/.exec(chunk);
+    var remarkM =
+      /class="module-item-text"[^>]*>([^<]*)</.exec(chunk) ||
+      /class="video-serial"[^>]*>([^<]*)</.exec(chunk);
+    seen[vodId] = 1;
+    var pic = panSiteAbsUrl(base, picM ? picM[1] : "");
+    items.push({
+      id: siteKey + "-" + vodId,
+      type: "url",
+      title: title,
+      coverUrl: pic,
+      posterPath: pic,
+      genreTitle: siteName + " [网盘]",
+      description: remarkM ? smdlStripTags(remarkM[1]) : "",
+      link: "smdl://" + siteKey + "/" + encodeURIComponent(vodId),
+    });
+  }
+  return items;
+}
+
+async function muouList(category, page) {
+  var id = category || "1";
+  var r = await panSiteFetch(
+    "muou", MUOU_BASES,
+    "/index.php/vod/show/id/" + id + "/page/" + page + ".html"
+  );
+  return panSiteParseItems("muou", r.base, r.html);
+}
+
+async function muouSearch(keyword) {
+  var r = await panSiteFetch(
+    "muou", MUOU_BASES,
+    "/index.php/vod/search/wd/" + encodeURIComponent(keyword) + ".html"
+  );
+  return panSiteParseItems("muou", r.base, r.html);
+}
+
+async function woggList(category, page) {
+  var id = category || "1";
+  var parts = [id, "", "", "", "", "", "", "", page, "", "", ""];
+  var r = await panSiteFetch(
+    "wogg", WOGG_BASES,
+    "/index.php/vodshow/" + parts.join("-") + ".html"
+  );
+  return panSiteParseItems("wogg", r.base, r.html);
+}
+
+async function woggSearch(keyword) {
+  var r = await panSiteFetch(
+    "wogg", WOGG_BASES,
+    "/index.php/vodsearch/-------------.html?wd=" + encodeURIComponent(keyword)
+  );
+  return panSiteParseItems("wogg", r.base, r.html);
+}
+
+/* 从详情页 HTML 提取网盘分享链接（含提取码） */
+function panParseLinks(html) {
+  var text = smdlStr(html).replace(/&amp;/g, "&");
+  var patterns = [
+    { pan: "quark", name: "夸克", re: /https:\/\/pan\.quark\.cn\/s\/[A-Za-z0-9_-]+(?:\?[^"'<>\s]*)?/g },
+    { pan: "baidu", name: "百度", re: /https:\/\/pan\.baidu\.com\/(?:s\/[A-Za-z0-9_-]+|share\/init\?surl=[A-Za-z0-9_-]+)(?:[?&][^"'<>\s]*)?/g },
+    { pan: "115", name: "115", re: /https:\/\/(?:115|anxia|115cdn)\.com\/s\/[A-Za-z0-9]+(?:\?[^"'<>\s]*)?/g },
+    { pan: "uc", name: "UC", re: /https:\/\/drive\.uc\.cn\/s\/[A-Za-z0-9_-]+(?:\?[^"'<>\s]*)?/g },
+    { pan: "ali", name: "阿里云盘", re: /https:\/\/(?:www\.)?(?:aliyundrive|alipan)\.com\/s\/[A-Za-z0-9_-]+(?:\?[^"'<>\s]*)?/g },
+    { pan: "123", name: "123网盘", re: /https:\/\/(?:www\.)?123(?:pan|684|865|912|pan\.cn)\.[a-z]+\/s\/[A-Za-z0-9_-]+(?:\?[^"'<>\s]*)?/g },
+    { pan: "xunlei", name: "迅雷", re: /https:\/\/pan\.xunlei\.com\/s\/[A-Za-z0-9_-]+(?:\?[^"'<>\s]*)?/g },
+  ];
+  var out = [];
+  var seen = {};
+  patterns.forEach(function (p) {
+    var m;
+    p.re.lastIndex = 0;
+    while ((m = p.re.exec(text))) {
+      var url = m[0].replace(/[，。；、）)]+$/, "");
+      var key = p.pan + "|" + url.split("?")[0];
+      if (seen[key]) continue;
+      seen[key] = 1;
+      var pwd = "";
+      var pwdM = /[?&](?:pwd|password)=([A-Za-z0-9]{4,8})/.exec(url);
+      if (pwdM) pwd = pwdM[1];
+      if (!pwd) {
+        var tail = text.slice(m.index + m[0].length, m.index + m[0].length + 120);
+        var tailM = /(?:提取码|访问码|密码|pwd)[：:\s]*([A-Za-z0-9]{4,8})/i.exec(tail);
+        if (tailM) pwd = tailM[1];
+      }
+      out.push({ pan: p.pan, name: p.name, url: url, pwd: pwd });
+    }
+  });
+  return out;
+}
+
+function panCookieFor(settings, pan) {
+  if (pan === "quark") return smdlStr(settings.quarkCookie).trim();
+  if (pan === "baidu") return smdlStr(settings.baiduCookie).trim();
+  if (pan === "115") return smdlStr(settings.pan115Cookie).trim();
+  return "";
+}
+
+function panPlayLink(payload) {
+  return "smdl://pan-play/" + encodeURIComponent(JSON.stringify(payload));
+}
+
+function panEpisodeName(fileName, idx) {
+  var name = smdlStr(fileName).replace(/\.[A-Za-z0-9]{2,5}$/, "").trim();
+  return name || "第" + (idx + 1) + "集";
+}
+
+/* ---------------- 夸克驱动 ---------------- */
+
+var QUARK_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
+var QUARK_API = "https://drive.quark.cn/1/clouddrive/";
+var QUARK_QS = "pr=ucpro&fr=pc";
+
+function quarkHeaders(cookie) {
+  return { "User-Agent": QUARK_UA, Referer: "https://pan.quark.cn", Cookie: cookie };
+}
+
+async function quarkPost(cookie, path, body) {
+  var resp = await Widget.http.post(QUARK_API + path, JSON.stringify(body || {}), {
+    headers: Object.assign(quarkHeaders(cookie), { "Content-Type": "application/json" }),
+  });
+  return smdlParseData(resp) || {};
+}
+
+async function quarkGet(cookie, url) {
+  var resp = await Widget.http.get(url, { headers: quarkHeaders(cookie) });
+  return smdlParseData(resp) || {};
+}
+
+async function quarkShareFiles(cookie, link) {
+  var idM = /pan\.quark\.cn\/s\/([^|#/?]+)/.exec(link.url);
+  if (!idM) throw new Error("夸克分享链接无法识别");
+  var shareId = idM[1];
+  var tokenData = await quarkPost(cookie, "share/sharepage/token?" + QUARK_QS, {
+    pwd_id: shareId,
+    passcode: link.pwd || "",
+  });
+  var stoken = tokenData.data && tokenData.data.stoken;
+  if (!stoken) {
+    throw new Error("夸克分享 token 获取失败（Cookie 过期或提取码不对）：" +
+      smdlStr(tokenData.message || tokenData.code));
+  }
+  var files = [];
+  async function walk(pdirFid, folder) {
+    var page = 1;
+    var dirs = [];
+    for (;;) {
+      var url = QUARK_API + "share/sharepage/detail?" + QUARK_QS +
+        "&pwd_id=" + shareId +
+        "&stoken=" + encodeURIComponent(stoken) +
+        "&pdir_fid=" + pdirFid +
+        "&force=0&_page=" + page + "&_size=100&_sort=file_type:asc,file_name:asc";
+      var data = await quarkGet(cookie, url);
+      var list = data.data && data.data.list;
+      if (!Array.isArray(list) || !list.length) break;
+      list.forEach(function (f) {
+        if (f.dir) dirs.push(f);
+        else if (f.file && (f.obj_category === "video" || /\.iso$/i.test(f.file_name || ""))) {
+          if ((f.size || 0) < 5 * 1024 * 1024) return;
+          files.push({
+            pan: "quark",
+            name: (folder ? folder + "/" : "") + f.file_name,
+            shareId: shareId,
+            stoken: stoken,
+            fid: f.fid,
+            fidToken: f.share_fid_token || "",
+          });
+        }
+      });
+      var total = (data.metadata && data.metadata._total) || list.length;
+      if (page * 100 >= total) break;
+      page++;
+    }
+    for (var i = 0; i < dirs.length; i++) {
+      await walk(dirs[i].fid, folder ? folder + "/" + dirs[i].file_name : dirs[i].file_name);
+    }
+  }
+  await walk("0", "");
+  return files;
+}
+
+async function quarkSaveFolder(cookie) {
+  var folderName = "SMDL-Rex";
+  var listUrl = QUARK_API + "file/sort?" + QUARK_QS +
+    "&pdir_fid=0&_page=1&_size=200&_sort=file_type:asc,updated_at:desc";
+  var data = await quarkGet(cookie, listUrl);
+  var list = (data.data && data.data.list) || [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].file_name === folderName) return list[i].fid;
+  }
+  var created = await quarkPost(cookie, "file?" + QUARK_QS, {
+    pdir_fid: "0", file_name: folderName, dir_path: "", dir_init_lock: false,
+  });
+  if (created.data && created.data.fid) return created.data.fid;
+  throw new Error("夸克转存文件夹创建失败（Cookie 可能过期）");
+}
+
+async function quarkPlay(settings, payload) {
+  var cookie = panCookieFor(settings, "quark");
+  if (!cookie) throw new Error("请先在模块全局参数里填夸克 Cookie");
+  var folderId = await quarkSaveFolder(cookie);
+  var save = await quarkPost(cookie, "share/sharepage/save?" + QUARK_QS, {
+    fid_list: [payload.fid],
+    fid_token_list: [payload.fidToken || ""],
+    to_pdir_fid: folderId,
+    pwd_id: payload.shareId,
+    stoken: payload.stoken || "",
+    pdir_fid: "0",
+    scene: "link",
+  });
+  var savedFid = "";
+  if (save.data && save.data.task_id) {
+    for (var i = 0; i < 6 && !savedFid; i++) {
+      var task = await quarkGet(
+        cookie,
+        QUARK_API + "task?" + QUARK_QS + "&task_id=" + save.data.task_id + "&retry_index=" + i
+      );
+      var tops = task.data && task.data.save_as && task.data.save_as.save_as_top_fids;
+      if (tops && tops.length) savedFid = tops[0];
+      else await new Promise(function (r) { setTimeout(r, 1000); });
+    }
+  }
+  if (!savedFid) throw new Error("夸克转存失败（空间不足或 Cookie 过期）");
+  var headers = quarkHeaders(cookie);
+  var resources = [];
+  try {
+    var dl = await quarkPost(cookie, "file/download?" + QUARK_QS, { fids: [savedFid] });
+    var dlUrl = dl.data && dl.data[0] && dl.data[0].download_url;
+    if (dlUrl) resources.push({ name: "夸克原画", url: dlUrl, customHeaders: headers });
+  } catch (e) {}
+  try {
+    var play = await quarkPost(cookie, "file/v2/play?" + QUARK_QS, {
+      fid: savedFid,
+      resolutions: "normal,low,high,super,2k,4k",
+      supports: "fmp4",
+    });
+    var vlist = (play.data && play.data.video_list) || [];
+    var labels = { "4k": "夸克超清", "2k": "夸克蓝光", super: "夸克高清", high: "夸克标清", low: "夸克普画", normal: "夸克极速" };
+    vlist.forEach(function (v) {
+      if (v.accessable && v.video_info && v.video_info.url) {
+        resources.push({
+          name: labels[smdlStr(v.resolution).toLowerCase()] || "夸克转码",
+          url: v.video_info.url,
+          customHeaders: headers,
+        });
+      }
+    });
+  } catch (e) {}
+  if (!resources.length) throw new Error("夸克未返回播放地址（转存成功但取链失败）");
+  return resources;
+}
+
+/* ---------------- 百度驱动 ---------------- */
+
+var BAIDU_WEB_UA = SMDL_UA;
+var BAIDU_APP_UA = "netdisk;P2SP;2.2.91.136;android-android;";
+var BAIDU_MEDIA_UA =
+  "netdisk;1.4.2;22021211RC;android-android;12;JSbridge4.4.0;jointBridge;1.1.0;";
+
+function baiduParseShare(link) {
+  var m = /pan\.baidu\.com\/(?:s\/([^?&#]+)|share\/init\?surl=([^&]+))/.exec(link.url);
+  if (!m) return null;
+  var surl = m[1] || m[2];
+  return {
+    surl: surl,
+    shorturl: surl.charAt(0) === "1" && surl.length > 1 ? surl.slice(1) : surl,
+    pwd: link.pwd || "",
+    url: link.url,
+  };
+}
+
+function baiduCookieWithBdclnd(cookie, bdclnd) {
+  if (!bdclnd) return cookie;
+  var pair = "BDCLND=" + bdclnd;
+  if (!cookie) return pair;
+  if (/BDCLND=/.test(cookie)) return cookie.replace(/BDCLND=[^;]*/, pair);
+  return cookie + "; " + pair;
+}
+
+async function baiduRandsk(cookie, share) {
+  if (!share.pwd) return "";
+  var body = "pwd=" + encodeURIComponent(share.pwd) + "&vcode=&vcode_str=";
+  var resp = await Widget.http.post(
+    "https://pan.baidu.com/share/verify?surl=" + share.shorturl +
+      "&pwd=" + encodeURIComponent(share.pwd),
+    body,
+    {
+      headers: {
+        "User-Agent": BAIDU_WEB_UA,
+        Referer: share.url,
+        Cookie: cookie,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+    }
+  );
+  var data = smdlParseData(resp) || {};
+  return data.randsk || "";
+}
+
+async function baiduSharePage(cookie, share, bdclnd, url) {
+  var resp = await Widget.http.get(url, {
+    headers: {
+      "User-Agent": BAIDU_WEB_UA,
+      Referer: "https://pan.baidu.com",
+      Cookie: baiduCookieWithBdclnd(cookie, bdclnd),
+    },
+  });
+  return smdlParseData(resp) || {};
+}
+
+async function baiduShareFiles(cookie, link) {
+  var share = baiduParseShare(link);
+  if (!share) throw new Error("百度分享链接无法识别");
+  var bdclnd = await baiduRandsk(cookie, share);
+  var files = [];
+  var uk = "";
+  var shareid = "";
+  async function collect(url, folder) {
+    var dirs = [];
+    for (var page = 1; ; page++) {
+      var pageUrl = url.replace(/([?&]page=)\d+/, "$1" + page);
+      var data = await baiduSharePage(cookie, share, bdclnd, pageUrl);
+      if (data.errno !== 0 || !Array.isArray(data.list)) {
+        throw new Error("百度分享目录获取失败 errno=" + smdlStr(data.errno) +
+          "（Cookie 过期或提取码不对）");
+      }
+      if (data.uk) uk = data.uk;
+      if (data.share_id) shareid = data.share_id;
+      data.list.forEach(function (f) {
+        var cat = String(f.category);
+        if (cat === "6") dirs.push(f);
+        else if (cat === "1") {
+          files.push({
+            pan: "baidu",
+            name: (folder ? folder + "/" : "") + (f.server_filename || smdlStr(f.path).split("/").pop()),
+            path: f.path,
+            uk: uk,
+            shareid: shareid,
+            fsid: f.fs_id || f.fsid,
+            surl: share.surl,
+            pwd: share.pwd,
+          });
+        }
+      });
+      if (data.list.length < 100) break;
+    }
+    for (var i = 0; i < dirs.length; i++) {
+      var dirName = smdlStr(dirs[i].path).split("/").filter(Boolean).pop() || "";
+      var subUrl = "https://pan.baidu.com/share/list?is_from_web=true&uk=" + uk +
+        "&shareid=" + shareid +
+        "&order=name&desc=0&showempty=0&view_mode=1&page=1&num=100&dir=" +
+        encodeURIComponent(dirs[i].path) +
+        "&channel=chunlei&web=1&app_id=250528";
+      await collect(subUrl, folder ? folder + "/" + dirName : dirName);
+    }
+  }
+  await collect(
+    "https://pan.baidu.com/share/list?web=5&app_id=250528&desc=1&showempty=0&page=1&num=100&order=time&shorturl=" +
+      share.shorturl + "&root=1&view_mode=1&channel=chunlei&web=1&clienttype=0",
+    ""
+  );
+  files.forEach(function (f) { f.uk = uk; f.shareid = shareid; });
+  return files;
+}
+
+async function baiduUid(cookie) {
+  var resp = await Widget.http.get(
+    "https://mbd.baidu.com/userx/v1/info/get?appname=baiduboxapp&fields=%5B%22uid%22%5D&tpl=netdisk",
+    { headers: { "User-Agent": BAIDU_WEB_UA, Cookie: cookie } }
+  );
+  var data = smdlParseData(resp) || {};
+  var uid = data.data && data.data.fields && data.data.fields.uid;
+  if (!uid) throw new Error("百度 UID 获取失败（Cookie 里需要 BDUSS）");
+  return uid;
+}
+
+async function baiduPlay(settings, payload) {
+  var cookie = panCookieFor(settings, "baidu");
+  if (!cookie) throw new Error("请先在模块全局参数里填百度 Cookie");
+  var share = { surl: payload.surl, shorturl: payload.surl && payload.surl.charAt(0) === "1" ? payload.surl.slice(1) : payload.surl, pwd: payload.pwd || "", url: "https://pan.baidu.com/s/" + payload.surl };
+  var headers = { "User-Agent": BAIDU_APP_UA, Referer: "https://pan.baidu.com/", Cookie: cookie };
+  /* 先试 App 分享直链（不转存） */
+  try {
+    var randsk = await baiduRandsk(cookie, share);
+    var uid = await baiduUid(cookie);
+    var devuid = "73CED981D0F186D12BC18CAE1684FFD5|VSRCQTF6W";
+    var time = String(Date.now());
+    var bdussM = /BDUSS=([^;]+)/.exec(cookie);
+    var bduss = bdussM ? bdussM[1] : "";
+    var rand = smdlSha1(
+      smdlSha1(bduss) + uid + "ebrcUYiuxaZv2XGu7KIYKxUrqfnOfpDF" + time + devuid +
+        "11.30.2ae5821440fab5e1a61a025f014bd8972"
+    );
+    var url = "https://pan.baidu.com/share/list?shareid=" + payload.shareid +
+      "&uk=" + payload.uk + "&fid=" + payload.fsid +
+      "&sekey=" + encodeURIComponent(randsk) +
+      "&origin=dlna&devuid=" + encodeURIComponent(devuid) +
+      "&clienttype=1&channel=android_12_zhao_bd-netdisk_1024266h&version=11.30.2&time=" +
+      time + "&rand=" + rand;
+    var resp = await Widget.http.get(url, {
+      headers: { "User-Agent": BAIDU_APP_UA, Cookie: baiduCookieWithBdclnd(cookie, randsk) },
+    });
+    var data = smdlParseData(resp) || {};
+    if (data.errno === 0 && data.list && data.list[0] && data.list[0].dlink) {
+      return [{ name: "百度原画", url: data.list[0].dlink, customHeaders: headers }];
+    }
+  } catch (e) {}
+  /* 兜底：转存到自己网盘根目录后取 mediainfo 直链 */
+  var bdclnd = await baiduRandsk(cookie, share);
+  var transferBody =
+    "from=" + encodeURIComponent(payload.uk) +
+    "&shareid=" + encodeURIComponent(payload.shareid) +
+    "&ondup=newcopy&path=%2F&fsidlist=" + encodeURIComponent("[" + payload.fsid + "]");
+  var savedPath = "";
+  for (var i = 0; i < 10 && !savedPath; i++) {
+    var tresp = await Widget.http.post("https://pan.baidu.com/share/transfer", transferBody, {
+      headers: {
+        "User-Agent": "Android",
+        Referer: "https://pan.baidu.com",
+        Cookie: baiduCookieWithBdclnd(cookie, bdclnd),
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+    });
+    var tdata = smdlParseData(tresp) || {};
+    if (tdata.errno === 0 && tdata.extra && tdata.extra.list && tdata.extra.list[0]) {
+      savedPath = tdata.extra.list[0].to || "";
+    } else {
+      await new Promise(function (r) { setTimeout(r, 1000); });
+    }
+  }
+  if (!savedPath) throw new Error("百度转存失败（空间不足或 Cookie 过期）");
+  var mresp = await Widget.http.get(
+    "https://pan.baidu.com/api/mediainfo?type=M3U8_FLV_264_480&path=" +
+      encodeURIComponent(savedPath.charAt(0) === "/" ? savedPath : "/" + savedPath) +
+      "&clienttype=80&origin=dlna",
+    {
+      headers: {
+        "User-Agent": BAIDU_MEDIA_UA,
+        Referer: "https://pan.baidu.com",
+        Cookie: baiduCookieWithBdclnd(cookie, bdclnd),
+      },
+    }
+  );
+  var mdata = smdlParseData(mresp) || {};
+  var dlink = (mdata.info && mdata.info.dlink) || mdata.dlink;
+  if (!dlink) throw new Error("百度转存成功但未取到播放直链");
+  return [{ name: "百度原画", url: dlink, customHeaders: headers }];
+}
+
+/* ---------------- 115 驱动 ---------------- */
+
+var PAN115_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 115Browser/36.0.0 Chromium/125.0";
+var PAN115_VIDEO_EXT = ["mp4", "webm", "avi", "wmv", "flv", "mov", "mkv", "mpeg", "3gp", "ts", "m2ts", "iso", "rmvb", "m4v"];
+
+function pan115ParseShare(link) {
+  var m = /https:\/\/(?:115|anxia|115cdn)\.com\/s\/([A-Za-z0-9]+)(?:\?(?:password|pwd)=([A-Za-z0-9]+))?/.exec(link.url);
+  if (!m) return null;
+  return { shareCode: m[1], receiveCode: m[2] || link.pwd || "" };
+}
+
+async function pan115ShareFiles(cookie, link) {
+  var share = pan115ParseShare(link);
+  if (!share) throw new Error("115 分享链接无法识别");
+  var files = [];
+  var seenDir = {};
+  async function walk(cid, folder) {
+    if (seenDir[String(cid)]) return;
+    seenDir[String(cid)] = 1;
+    var dirs = [];
+    var offset = 0;
+    for (;;) {
+      var url = "https://webapi.115.com/share/snap?share_code=" + share.shareCode +
+        "&receive_code=" + encodeURIComponent(share.receiveCode) +
+        "&cid=" + cid + "&limit=100&offset=" + offset;
+      var resp = await Widget.http.get(url, {
+        headers: { "User-Agent": PAN115_UA, Cookie: cookie, Referer: "https://115.com/" },
+      });
+      var data = smdlParseData(resp) || {};
+      var snap = data.data || {};
+      var list = snap.list;
+      if (!Array.isArray(list) || !list.length) break;
+      list.forEach(function (f) {
+        if (Number(f.fc) === 0) dirs.push(f);
+        else if (Number(f.fc) === 1) {
+          var ext = smdlStr(f.n).split(".").pop().toLowerCase();
+          if (PAN115_VIDEO_EXT.indexOf(ext) < 0) return;
+          files.push({
+            pan: "115",
+            name: (folder ? folder + "/" : "") + f.n,
+            shareCode: share.shareCode,
+            receiveCode: share.receiveCode,
+            fileId: f.fid,
+          });
+        }
+      });
+      offset += list.length;
+      if (snap.count && offset >= Number(snap.count)) break;
+      if (list.length < 100) break;
+    }
+    for (var i = 0; i < dirs.length; i++) {
+      await walk(dirs[i].cid, folder ? folder + "/" + dirs[i].n : dirs[i].n);
+    }
+  }
+  await walk("", "");
+  return files;
+}
+
+/* 115 downurl 的 RSA + XOR 编解码（算法常量与上游一致，代码重写） */
+var PAN115_KEY_TABLE = [240,229,105,174,191,220,191,138,26,69,232,190,125,166,115,184,222,143,231,196,69,218,134,196,155,100,139,20,106,180,241,170,56,1,53,158,38,105,44,134,0,107,79,165,54,52,98,166,42,150,104,24,242,74,253,189,107,151,143,77,143,137,19,183,108,142,147,237,14,13,72,62,215,47,136,216,254,254,126,134,80,149,79,209,235,131,38,52,219,102,123,156,126,157,122,129,50,234,182,51,222,58,169,89,52,102,59,170,186,129,96,72,185,213,129,156,248,108,132,119,255,84,120,38,95,190,232,30,54,159,52,128,92,69,44,155,118,213,27,143,204,195,184,245];
+var PAN115_RSA_N =
+  0x8686980c0f5a24c4b9d43020cd2c22703ff3f450756529058b1cf88f09b8602136477198a6e2683149659bd122c33592fdb5ad47944ad1ea4d36c6b172aad6338c3bb6ac6227502d010993ac967d1aef00f0c8e038de2e4d3bc2ec368af2e9f10a6f1eda4f7262f136420c07c331b871bf139f74f3010e3c4fe57df3afb71683n;
+var PAN115_RSA_E = 0x10001n;
+var PAN115_XOR_A = [141, 165, 165, 141];
+var PAN115_XOR_B = [120, 6, 173, 76, 51, 134, 93, 24, 76, 1, 63, 70];
+
+/* 与上游一致的异或对齐：先处理 length&3 的余数段，其余按 key 长度分块 */
+function pan115Xor(bytes, key) {
+  var out = new Uint8Array(bytes.length);
+  var head = bytes.length & 3;
+  for (var i = 0; i < bytes.length; i++) {
+    var k = i < head ? i : (i - head) % key.length;
+    out[i] = bytes[i] ^ key[k];
+  }
+  return out;
+}
+function pan115BytesToBig(bytes) {
+  var v = 0n;
+  for (var i = 0; i < bytes.length; i++) v = (v << 8n) | BigInt(bytes[i]);
+  return v;
+}
+function pan115BigToBytes(v, len) {
+  var out = new Uint8Array(len);
+  for (var i = len - 1; i >= 0; i--) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
+  return out;
+}
+function pan115ModPow(base, exp, mod) {
+  var result = 1n;
+  base %= mod;
+  while (exp > 0n) {
+    if (exp & 1n) result = (result * base) % mod;
+    exp >>= 1n;
+    base = (base * base) % mod;
+  }
+  return result;
+}
+function pan115B64Encode(bytes) {
+  var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var out = "";
+  for (var i = 0; i < bytes.length; i += 3) {
+    var a = bytes[i];
+    var b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    var c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += chars[a >> 2] + chars[((a & 3) << 4) | (b >> 4)];
+    out += i + 1 < bytes.length ? chars[((b & 15) << 2) | (c >> 6)] : "=";
+    out += i + 2 < bytes.length ? chars[c & 63] : "=";
+  }
+  return out;
+}
+function pan115B64Decode(text) {
+  var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var clean = smdlStr(text).replace(/[^A-Za-z0-9+/=]/g, "");
+  var out = [];
+  for (var i = 0; i < clean.length; i += 4) {
+    var a = chars.indexOf(clean[i]);
+    var b = chars.indexOf(clean[i + 1]);
+    var c = clean[i + 2] === "=" ? -1 : chars.indexOf(clean[i + 2]);
+    var d = clean[i + 3] === "=" ? -1 : chars.indexOf(clean[i + 3]);
+    out.push(((a << 2) | (b >> 4)) & 0xff);
+    if (c >= 0) out.push((((b & 15) << 4) | (c >> 2)) & 0xff);
+    if (d >= 0) out.push((((c & 3) << 6) | d) & 0xff);
+  }
+  return new Uint8Array(out);
+}
+function pan115EncodeData(jsonText) {
+  var plain = new Uint8Array(smdlUtf8Bytes(jsonText));
+  var padded = new Uint8Array(16 + plain.length);
+  var xored = pan115Xor(pan115Xor(plain, PAN115_XOR_A).slice().reverse(), PAN115_XOR_B);
+  padded.set(xored, 16);
+  var out = new Uint8Array(Math.ceil(padded.length / 117) * 128);
+  for (var i = 0, n = 0; i < padded.length; i += 117, n += 128) {
+    var chunk = padded.subarray(i, Math.min(i + 117, padded.length));
+    var block = new Uint8Array(128);
+    block[0] = 0;
+    block.fill(2, 1, 127 - chunk.length);
+    block.set(chunk, 128 - chunk.length);
+    var enc = pan115ModPow(pan115BytesToBig(block), PAN115_RSA_E, PAN115_RSA_N);
+    out.set(pan115BigToBytes(enc, 128), n);
+  }
+  return pan115B64Encode(out);
+}
+function pan115DecodeData(b64) {
+  var cipher = pan115B64Decode(b64);
+  var plain = [];
+  for (var i = 0; i < cipher.length; i += 128) {
+    var chunk = cipher.subarray(i, Math.min(i + 128, cipher.length));
+    var dec = pan115BigToBytes(
+      pan115ModPow(pan115BytesToBig(chunk), PAN115_RSA_E, PAN115_RSA_N), 128
+    );
+    var start = dec.indexOf(0, 1);
+    for (var j = start + 1; j < dec.length; j++) plain.push(dec[j]);
+  }
+  var bytes = new Uint8Array(plain);
+  var key = new Uint8Array(12);
+  var n = 12 * 11;
+  for (var k = 0; k < 12; k++) {
+    var s = bytes[k] + PAN115_KEY_TABLE[k * 12];
+    key[k] = PAN115_KEY_TABLE[n] ^ (s & 0xff);
+    n -= 12;
+  }
+  var body = pan115Xor(bytes.subarray(16), key).slice().reverse();
+  var decoded = pan115Xor(body, PAN115_XOR_A);
+  var text = "";
+  for (var t = 0; t < decoded.length; t++) text += String.fromCharCode(decoded[t]);
+  return decodeURIComponent(escape(text));
+}
+
+async function pan115Play(settings, payload) {
+  var cookie = panCookieFor(settings, "115");
+  if (!cookie) throw new Error("请先在模块全局参数里填 115 Cookie");
+  var body = "data=" + encodeURIComponent(pan115EncodeData(JSON.stringify({
+    share_code: payload.shareCode,
+    receive_code: payload.receiveCode || "",
+    file_id: String(payload.fileId),
+  })));
+  var resp = await Widget.http.post("https://pro.api.115.com/app/share/downurl", body, {
+    headers: {
+      "User-Agent": PAN115_UA,
+      Referer: "https://115.com/",
+      Origin: "https://115.com",
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: cookie,
+    },
+  });
+  var data = smdlParseData(resp) || {};
+  if (data.error && /登录/.test(data.error)) throw new Error("115 Cookie 已过期，请重新填");
+  if (!data.data) throw new Error("115 未返回直链：" + smdlStr(data.error || data.state));
+  var parsed = JSON.parse(pan115DecodeData(data.data));
+  var url = parsed && parsed.url && parsed.url.url;
+  if (!url) throw new Error("115 直链解析失败");
+  return [{ name: "115原画", url: url, customHeaders: { "User-Agent": PAN115_UA, Cookie: cookie } }];
+}
+
+/* ---------------- 网盘站详情组装 ---------------- */
+
+async function panShareFiles(settings, link) {
+  var cookie = panCookieFor(settings, link.pan);
+  if (link.pan === "quark") return quarkShareFiles(cookie, link);
+  if (link.pan === "baidu") return baiduShareFiles(cookie, link);
+  if (link.pan === "115") return pan115ShareFiles(cookie, link);
+  return [];
+}
+
+async function panSiteDetail(settings, siteKey, vodId) {
+  var siteName = siteKey === "muou" ? "木偶" : "玩偶";
+  var path = siteKey === "muou"
+    ? (/^\//.test(vodId) ? vodId : "/index.php/vod/detail/id/" + vodId + ".html")
+    : "/index.php/voddetail/" + vodId + ".html";
+  var r = await panSiteFetch(siteKey, siteKey === "muou" ? MUOU_BASES : WOGG_BASES, path);
+  var html = r.html;
+  var titleM = /class="page-title"[^>]*>([^<]+)/.exec(html) ||
+    /<title>([^<]+)<\/title>/.exec(html);
+  var title = titleM ? smdlStripTags(titleM[1]).replace(/[-_].*$/, "").trim() : siteName + "详情";
+  var picM = /class="[^"]*lazyload[^"]*"[^>]*(?:data-src|src)="([^"]+)"/.exec(html) ||
+    /property="og:image" content="([^"]+)"/.exec(html);
+  var pic = panSiteAbsUrl(r.base, picM ? picM[1] : "");
+  var descM = /class="video-info-content"[^>]*>([\s\S]*?)<\/div>/.exec(html) ||
+    /剧情[：:]?\s*<\/[^>]+>\s*<[^>]+>([\s\S]*?)<\//.exec(html);
+  var description = descM ? smdlStripTags(descM[1]) : "";
+  var links = panParseLinks(html);
+  var episodes = [];
+  var notes = [];
+  if (!links.length) notes.push("详情页没提取到网盘链接（站点页面结构可能变了）");
+  for (var i = 0; i < links.length; i++) {
+    var link = links[i];
+    if (["quark", "baidu", "115"].indexOf(link.pan) < 0) {
+      notes.push(link.name + "链接暂不支持播放：" + link.url);
+      continue;
+    }
+    if (!panCookieFor(settings, link.pan)) {
+      episodes.push({
+        name: link.name + "：请先填 Cookie",
+        link: "smdl://pan-notice/" + link.pan,
+      });
+      notes.push("在模块全局参数里填" + link.name + " Cookie 后重新打开详情，就能列出分集播放。");
+      continue;
+    }
+    try {
+      var files = await panShareFiles(settings, link);
+      if (!files.length) {
+        notes.push(link.name + "分享里没找到视频文件");
+        continue;
+      }
+      files.forEach(function (f, idx) {
+        episodes.push({
+          name: link.name + "·" + panEpisodeName(f.name, idx),
+          link: panPlayLink(f),
+        });
+      });
+    } catch (e) {
+      notes.push(link.name + "列文件失败：" + e.message);
+      episodes.push({
+        name: link.name + "：列文件失败，点看原因",
+        link: "smdl://pan-notice/" + link.pan + "?msg=" + encodeURIComponent(e.message),
+      });
+    }
+  }
+  return {
+    id: siteKey + "-" + vodId,
+    type: "url",
+    title: title,
+    coverUrl: pic,
+    posterPath: pic,
+    genreTitle: siteName + " [网盘]",
+    description: [description].concat(notes).filter(Boolean).join("\n"),
+    mediaType: episodes.length > 1 ? "tv" : "movie",
+    link: "smdl://" + siteKey + "/" + encodeURIComponent(vodId),
+    episodeItems: smdlEpisodeItems(episodes, siteKey + "-" + vodId),
+  };
+}
+
+async function panPlay(settings, payload) {
+  if (payload.pan === "quark") return quarkPlay(settings, payload);
+  if (payload.pan === "baidu") return baiduPlay(settings, payload);
+  if (payload.pan === "115") return pan115Play(settings, payload);
+  throw new Error("不支持的网盘类型：" + smdlStr(payload.pan));
+}
+
+
 /* ---------------- Rex 入口函数 ---------------- */
 
 async function loadDefaultList(params) {
@@ -1487,6 +2386,8 @@ async function loadDefaultList(params) {
   if (settings.defaultSite === "dongpiandi") return dongpiandiList("", page);
   if (settings.defaultSite === "douban") return doubanList("movie", page);
   if (settings.defaultSite === "cms") return cmsList(settings, "", page);
+  if (settings.defaultSite === "muou") return muouList("1", page);
+  if (settings.defaultSite === "wogg") return woggList("1", page);
   return ikanbotList(settings, "movie", page);
 }
 
@@ -1534,6 +2435,20 @@ async function loadDoubanList(params) {
   return doubanList(smdlStr(params.category) || "movie", page);
 }
 
+async function loadMuouList(params) {
+  params = params || {};
+  smdlSaveSettings(params);
+  var page = Math.max(1, parseInt(params.page, 10) || 1);
+  return muouList(smdlStr(params.category) || "1", page);
+}
+
+async function loadWoggList(params) {
+  params = params || {};
+  smdlSaveSettings(params);
+  var page = Math.max(1, parseInt(params.page, 10) || 1);
+  return woggList(smdlStr(params.category) || "1", page);
+}
+
 async function search(params) {
   params = params || {};
   smdlSaveSettings(params);
@@ -1546,6 +2461,8 @@ async function search(params) {
     if (settings.defaultSite === "dongpiandi") return dongpiandiSearch(keyword);
     if (settings.defaultSite === "douban") return doubanSearch(keyword);
     if (settings.defaultSite === "cms") return cmsSearch(settings, keyword);
+    if (settings.defaultSite === "muou") return muouSearch(keyword);
+    if (settings.defaultSite === "wogg") return woggSearch(keyword);
     return ikanbotSearch(settings, keyword);
   }
   var jobs = [
@@ -1555,6 +2472,8 @@ async function search(params) {
     reboSearch(keyword).catch(function () { return []; }),
     dongpiandiSearch(keyword).catch(function () { return []; }),
     doubanSearch(keyword).catch(function () { return []; }),
+    muouSearch(keyword).catch(function () { return []; }),
+    woggSearch(keyword).catch(function () { return []; }),
   ];
   var results = await Promise.all(jobs);
   var merged = [];
@@ -1589,6 +2508,9 @@ async function loadDetail(link) {
   if ((m = /^smdl:\/\/douban\/([^/?#]+)(?:\?title=([^&]+))?$/.exec(raw))) {
     return doubanDetail(decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : "");
   }
+  if ((m = /^smdl:\/\/(muou|wogg)\/(.+)$/.exec(raw))) {
+    return panSiteDetail(settings, m[1], decodeURIComponent(m[2]));
+  }
   if ((m = /^smdl:\/\/cms\/([^/?#]+)(?:\?api=([^&]+))?$/.exec(raw))) {
     var linkApi = m[2] ? decodeURIComponent(m[2]) : "";
     return cmsDetail(settings, decodeURIComponent(m[1]), linkApi);
@@ -1615,6 +2537,17 @@ async function loadResource(params) {
   if (m2) return reboResolve(decodeURIComponent(m2[1]));
   var m3 = /^smdl:\/\/dongpiandi-play\/([^/]+)\/(.+)$/.exec(link);
   if (m3) return dongpiandiResolve(m3[1], decodeURIComponent(m3[2]));
+  var m4 = /^smdl:\/\/pan-play\/(.+)$/.exec(link);
+  if (m4) return panPlay(settings, JSON.parse(decodeURIComponent(m4[1])));
+  var m5 = /^smdl:\/\/pan-notice\/([^/?#]+)(?:\?msg=([^&]+))?$/.exec(link);
+  if (m5) {
+    var panNames = { quark: "夸克", baidu: "百度", "115": "115" };
+    throw new Error(
+      m5[2]
+        ? decodeURIComponent(m5[2])
+        : "请先在模块全局参数里填" + (panNames[m5[1]] || m5[1]) + " Cookie，再重新打开详情"
+    );
+  }
   var url = smdlStr(params.videoUrl) || (/^https?:\/\//.test(link) ? link : "");
   if (url) return [{ name: "直链", url: url }];
   return [];
