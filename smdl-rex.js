@@ -22,6 +22,12 @@
  *     网盘分享链接，模块内夸克/百度/115 驱动列文件、转存、取直链。
  *     需要在全局参数填对应网盘 Cookie，未真机验证。
  *
+ * v1.3.3 详情页资源：Rex/Forward 详情页按 TMDB 上下文聚合各模块
+ *   loadResource（params 带 title/seriesName/tmdbId/type/season/episode），
+ *   之前只处理自家 smdl:// 播放 link，详情页聚合时返回空，所以播放资源
+ *   里没有木偶/玩偶/TG。现在按片名并行搜这三站，网盘链接经驱动解析
+ *   成直链返回；没填 Cookie/站点被拦时抛可读原因，不再静默。
+ *
  * SMDL 其余站点未包含：瓜子/橘枳/皮库/小鹿/小鸡/咕噜等是加密 App
  * 协议（RSA/ECDH/AES/protobuf 会话），纯 JS 复刻成本高且未验证；
  * Bili 播放是 DASH 音视频分离需本地代理合并；直播需本地代理转封装；
@@ -36,7 +42,7 @@ WidgetMetadata = {
   description: "SMDL Rex 版：爱看 / 金牌 / 热播 / 懂片帝 / 豆瓣推荐 / CMS 采集 / 木偶 / 玩偶（网盘），点进模块可设置全局参数和网盘 Cookie。仅供个人实测。",
   author: "Darklessing (SMDL) / Rex 转换",
   site: "https://github.com/Darklessing/catvod",
-  version: "1.3.2",
+  version: "1.3.3",
   requiredVersion: "0.0.1",
   detailCacheDuration: 60,
   globalParams: [
@@ -2832,6 +2838,11 @@ async function search(params) {
   var settings = smdlSettings(params);
   var keyword = smdlStr(params.keyword || params.query).trim();
   if (!keyword) return [];
+  try {
+    if (typeof Widget !== "undefined" && Widget.storage && typeof Widget.storage.set === "function") {
+      Widget.storage.set("smdl-rex-last-search", JSON.stringify({ keyword: keyword, ts: Date.now() }));
+    }
+  } catch (e) {}
   if (settings.aggregateSearch !== "enable") {
     if (settings.defaultSite === "jinpai") return jinpaiSearch(keyword);
     if (settings.defaultSite === "rebo") return reboSearch(keyword);
@@ -2901,6 +2912,153 @@ async function loadDetail(link) {
   return null;
 }
 
+/* ---------------- 详情页资源聚合（TMDB 上下文） ----------------
+   Rex/Forward 详情页会把 tmdbId/type/season/episode（及 title/seriesName
+   等片名字段，视客户端而定）传给每个 stream 模块的 loadResource 聚合
+   「播放资源」。这里按片名搜木偶/玩偶/TG，网盘分享链接经夸克/百度/115
+   驱动解析成最终直链返回（VideoResource 的 url 必须是可播地址）。 */
+
+function smdlLastSearchKeyword() {
+  try {
+    if (typeof Widget !== "undefined" && Widget.storage && typeof Widget.storage.get === "function") {
+      var raw = Widget.storage.get("smdl-rex-last-search");
+      var saved = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (saved && saved.keyword && Date.now() - (saved.ts || 0) < 2 * 3600 * 1000) {
+        return smdlStr(saved.keyword).trim();
+      }
+    }
+  } catch (e) {}
+  return "";
+}
+
+function smdlDetailTitle(params) {
+  var fields = ["title", "seriesName", "name", "originalTitle", "originalName", "keyword", "query"];
+  for (var i = 0; i < fields.length; i++) {
+    var v = smdlStr(params[fields[i]]).trim();
+    if (v) return v;
+  }
+  return smdlLastSearchKeyword();
+}
+
+/* 从搜索条目拿网盘分享链接：TG 条目 link 里就带，木偶/玩偶要抓详情页 */
+async function smdlItemPanLinks(item) {
+  var link = smdlStr(item && item.link);
+  var m = /^smdl:\/\/tg\/(.+)$/.exec(link);
+  if (m) {
+    try { return JSON.parse(decodeURIComponent(m[1])).links || []; } catch (e) { return []; }
+  }
+  var m2 = /^smdl:\/\/(muou|wogg)\/(.+)$/.exec(link);
+  if (m2) {
+    var vodId = decodeURIComponent(m2[2]);
+    var path = m2[1] === "muou"
+      ? (/^\//.test(vodId) ? vodId : "/index.php/vod/detail/id/" + vodId + ".html")
+      : "/index.php/voddetail/" + vodId + ".html";
+    var r = await panSiteFetch(m2[1], m2[1] === "muou" ? MUOU_BASES : WOGG_BASES, path);
+    return panParseLinks(r.html);
+  }
+  return [];
+}
+
+/* 按集号挑文件：匹配 E##/第#集/EP##，电影或匹配不到取第一个 */
+function smdlPickPanFile(files, episode) {
+  if (!files.length) return null;
+  var ep = parseInt(episode, 10) || 0;
+  if (ep > 0 && files.length > 1) {
+    var pats = [
+      new RegExp("[Ee][Pp]?0*" + ep + "(?![0-9])"),
+      new RegExp("第0*" + ep + "[集话話]"),
+      new RegExp("(?<![0-9])0*" + ep + "(?![0-9])"),
+    ];
+    for (var p = 0; p < pats.length; p++) {
+      for (var i = 0; i < files.length; i++) {
+        if (pats[p].test(smdlStr(files[i].name))) return files[i];
+      }
+    }
+    if (ep <= files.length) return files[ep - 1];
+  }
+  return files[0];
+}
+
+async function smdlDetailResources(settings, params) {
+  var title = smdlDetailTitle(params);
+  if (!title) return [];
+  var episode = params.episode != null ? params.episode : params.episodeNumber;
+  var siteJobs = [
+    { name: "木偶", job: muouSearch(title) },
+    { name: "玩偶", job: woggSearch(title) },
+    { name: "TG", job: tgsouSearch(title, settings) },
+  ];
+  var settled = await Promise.all(siteJobs.map(function (s) {
+    return s.job.then(
+      function (items) { return { name: s.name, items: items || [] }; },
+      function (e) { return { name: s.name, items: [], error: smdlStr(e && e.message) }; }
+    );
+  }));
+  var candidates = [];
+  var seenShare = {};
+  var siteNotes = [];
+  for (var i = 0; i < settled.length; i++) {
+    var site = settled[i];
+    if (site.error) { siteNotes.push(site.name + "：" + site.error.slice(0, 50)); continue; }
+    var top = site.items.slice(0, 2);
+    for (var j = 0; j < top.length; j++) {
+      var links = [];
+      try { links = await smdlItemPanLinks(top[j]); }
+      catch (e) { siteNotes.push(site.name + "详情：" + smdlStr(e.message).slice(0, 50)); continue; }
+      links.forEach(function (link) {
+        if (["quark", "baidu", "115"].indexOf(link.pan) < 0) return;
+        var key = link.pan + "|" + link.url.split("?")[0];
+        if (seenShare[key]) return;
+        seenShare[key] = 1;
+        candidates.push({ source: site.name, itemTitle: top[j].title || title, link: link });
+      });
+    }
+  }
+  if (!candidates.length) {
+    throw new Error("SMDL 网盘/TG 没搜到「" + title + "」" +
+      (siteNotes.length ? "（" + siteNotes.join("；") + "）" : ""));
+  }
+  /* 有 Cookie 的先解析，最多试 6 条，避免详情页等太久 */
+  candidates.sort(function (a, b) {
+    return (panCookieFor(settings, b.link.pan) ? 1 : 0) - (panCookieFor(settings, a.link.pan) ? 1 : 0);
+  });
+  var resources = [];
+  var failNotes = [];
+  var tried = candidates.slice(0, 6);
+  var results = await Promise.all(tried.map(function (c) {
+    if (!panCookieFor(settings, c.link.pan)) {
+      return Promise.resolve({ note: c.source + "·" + c.link.name + "：请先填" + c.link.name + " Cookie" });
+    }
+    return panShareFiles(settings, c.link).then(function (files) {
+      var file = smdlPickPanFile(files, episode);
+      if (!file) return { note: c.source + "·" + c.link.name + "：分享里没视频文件" };
+      return panPlay(settings, file).then(function (res) {
+        return {
+          resources: (res || []).map(function (r) {
+            return {
+              name: c.source + "·" + r.name + "·" + panEpisodeName(file.name, 0).slice(0, 40),
+              description: c.itemTitle,
+              url: r.url,
+              customHeaders: r.customHeaders || r.headers,
+            };
+          }),
+        };
+      });
+    }).catch(function (e) {
+      return { note: c.source + "·" + c.link.name + "：" + smdlStr(e.message).slice(0, 60) };
+    });
+  }));
+  results.forEach(function (r) {
+    if (r.resources) resources = resources.concat(r.resources);
+    else if (r.note) failNotes.push(r.note);
+  });
+  if (!resources.length) {
+    throw new Error("SMDL 搜到 " + candidates.length + " 条网盘资源但播不了：" +
+      failNotes.slice(0, 3).join("；"));
+  }
+  return resources;
+}
+
 async function loadResource(params) {
   params = params || {};
   smdlSaveSettings(params);
@@ -2931,6 +3089,10 @@ async function loadResource(params) {
         : "请先在模块全局参数里填" + (panNames[m5[1]] || m5[1]) + " Cookie，再重新打开详情"
     );
   }
+  var isDetailContext = params.tmdbId != null || params.imdbId != null ||
+    params.title || params.seriesName || params.season != null || params.episode != null ||
+    params.seasonNumber != null || params.episodeNumber != null;
+  if (isDetailContext) return smdlDetailResources(settings, params);
   var url = smdlStr(params.videoUrl) || (/^https?:\/\//.test(link) ? link : "");
   if (url) return [{ name: "直链", url: url }];
   return [];
