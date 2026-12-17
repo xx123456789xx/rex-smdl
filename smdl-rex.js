@@ -36,7 +36,7 @@ WidgetMetadata = {
   description: "SMDL Rex 版：爱看 / 金牌 / 热播 / 懂片帝 / 豆瓣推荐 / CMS 采集 / 木偶 / 玩偶（网盘），点进模块可设置全局参数和网盘 Cookie。仅供个人实测。",
   author: "Darklessing (SMDL) / Rex 转换",
   site: "https://github.com/Darklessing/catvod",
-  version: "1.3.1",
+  version: "1.3.2",
   requiredVersion: "0.0.1",
   detailCacheDuration: 60,
   globalParams: [
@@ -1627,6 +1627,7 @@ function doubanDetail(vodId, title) {
  * Cookie 会随全局参数存进 Widget.storage（明文），仅供个人使用。 */
 
 var MUOU_BASES = [
+  "https://mogg.top",
   "http://www.muoua.top",
   "http://333.333291.xyz",
   "https://666.666291.xyz",
@@ -1634,6 +1635,9 @@ var MUOU_BASES = [
   "https://mo.muouso.fun",
 ];
 var WOGG_BASES = [
+  "https://www.wogg.net",
+  "https://www.wogg.com",
+  "https://www.wogg.link",
   "https://wogg.xxooo.cf",
   "https://wogg.333232.xyz",
   "https://woggpan.333232.xyz",
@@ -1649,6 +1653,7 @@ var PAN_SITE_HEADERS = {
 var panBaseCache = {};
 
 async function panSiteFetch(siteKey, bases, path) {
+  var paths = Array.isArray(path) ? path : [path];
   var order = bases.slice();
   if (panBaseCache[siteKey]) {
     order = [panBaseCache[siteKey]].concat(
@@ -1656,24 +1661,34 @@ async function panSiteFetch(siteKey, bases, path) {
     );
   }
   var lastErr = null;
+  var cfBlocked = false;
   for (var i = 0; i < order.length; i++) {
-    try {
-      var resp = await Widget.http.get(order[i] + path, {
-        headers: Object.assign({}, PAN_SITE_HEADERS, { Referer: order[i] + "/" }),
-      });
-      var html = smdlStr(smdlParseData(resp));
-      if (html && /module-(item|search-item|row-info)|page-title/.test(html)) {
-        panBaseCache[siteKey] = order[i];
-        return { base: order[i], html: html };
+    for (var j = 0; j < paths.length; j++) {
+      try {
+        var resp = await Widget.http.get(order[i] + paths[j], {
+          headers: Object.assign({}, PAN_SITE_HEADERS, { Referer: order[i] + "/" }),
+        });
+        var html = smdlStr(smdlParseData(resp));
+        if (/just a moment|attention required|cloudflare/i.test(html) && html.length < 20000) {
+          cfBlocked = true;
+          lastErr = new Error("被站点防护拦截（Cloudflare）");
+          continue;
+        }
+        if (html && /module-(item|search-item|row-info)|page-title|voddetail\/|vod\/detail\/id\//.test(html)) {
+          panBaseCache[siteKey] = order[i];
+          return { base: order[i], html: html };
+        }
+        lastErr = new Error("页面无内容");
+      } catch (e) {
+        lastErr = e;
+        if (/403/.test(smdlStr(e && e.message))) cfBlocked = true;
       }
-      lastErr = new Error("页面无内容");
-    } catch (e) {
-      lastErr = e;
     }
   }
   throw new Error(
     (siteKey === "muou" ? "木偶" : "玩偶") +
-      "站点域名都打不开（可能域名已换）：" + (lastErr ? lastErr.message : "")
+      (cfBlocked ? "站点被防护拦截/域名打不开" : "站点域名都打不开（可能域名已换）") +
+      "：" + (lastErr ? lastErr.message : "")
   );
 }
 
@@ -1725,6 +1740,23 @@ function panSiteParseItems(siteKey, base, html) {
       link: "smdl://" + siteKey + "/" + encodeURIComponent(vodId),
     });
   }
+  if (!items.length) {
+    var linkRe = /href="([^"]*(?:voddetail\/|vod\/detail\/id\/)[^"]*)"[^>]*>([\s\S]{0,300}?)<\/a>/g;
+    var lm;
+    while ((lm = linkRe.exec(html))) {
+      var idM2 = /voddetail\/([^".]+)\.html/.exec(lm[1]) || /vod\/detail\/id\/(\d+)/.exec(lm[1]);
+      var vid = idM2 ? idM2[1] : lm[1];
+      if (seen[vid]) continue;
+      var t = smdlStripTags(lm[2]);
+      if (!t || t.length < 2) continue;
+      seen[vid] = 1;
+      items.push({
+        id: siteKey + "-" + vid, type: "url", title: t.slice(0, 80),
+        coverUrl: "", posterPath: "", genreTitle: siteName + " [网盘]",
+        description: "", link: "smdl://" + siteKey + "/" + encodeURIComponent(vid),
+      });
+    }
+  }
   return items;
 }
 
@@ -1738,10 +1770,12 @@ async function muouList(category, page) {
 }
 
 async function muouSearch(keyword) {
-  var r = await panSiteFetch(
-    "muou", MUOU_BASES,
-    "/index.php/vod/search/wd/" + encodeURIComponent(keyword) + ".html"
-  );
+  var kw = encodeURIComponent(keyword);
+  var r = await panSiteFetch("muou", MUOU_BASES, [
+    "/index.php/vod/search.html?wd=" + kw,
+    "/index.php/vod/search/wd/" + kw + ".html",
+    "/vodsearch/-------------.html?wd=" + kw,
+  ]);
   return panSiteParseItems("muou", r.base, r.html);
 }
 
@@ -1756,10 +1790,12 @@ async function woggList(category, page) {
 }
 
 async function woggSearch(keyword) {
-  var r = await panSiteFetch(
-    "wogg", WOGG_BASES,
-    "/index.php/vodsearch/-------------.html?wd=" + encodeURIComponent(keyword)
-  );
+  var kw = encodeURIComponent(keyword);
+  var r = await panSiteFetch("wogg", WOGG_BASES, [
+    "/vodsearch/-------------.html?wd=" + kw,
+    "/index.php/vodsearch/-------------.html?wd=" + kw,
+    "/index.php/vod/search.html?wd=" + kw,
+  ]);
   return panSiteParseItems("wogg", r.base, r.html);
 }
 
@@ -2519,7 +2555,7 @@ async function tgFetchHtml(url) {
     headers: { "User-Agent": SMDL_UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8" },
   });
   var html = smdlStr(smdlParseData(resp));
-  if (!html || html.indexOf("tgme_widget_message") < 0) {
+  if (!html || (html.indexOf("tgme_widget_message") < 0 && html.indexOf("tgme_channel_info") < 0)) {
     throw new Error("TG 页面无内容（频道不存在或 t.me 打不开）");
   }
   return html;
@@ -2659,6 +2695,8 @@ function tgsouParseResults(data) {
 }
 
 async function tgsouSearch(keyword, settings) {
+  var direct = await tgDirectSearch(keyword, "TG搜 [网盘]", settings);
+  if (direct.length) return direct;
   try {
     var url = TGSOU_SERVICE + "?channelUsername=" + tgEffectiveChannels(settings).join(",") +
       "&pic=true&keyword=" + encodeURIComponent(keyword);
@@ -2666,7 +2704,7 @@ async function tgsouSearch(keyword, settings) {
     var items = tgsouParseResults(smdlParseData(resp));
     if (items.length) return items;
   } catch (e) {}
-  return tgDirectSearch(keyword, "TG搜 [网盘]", settings);
+  throw new Error("TG搜没搜到：t.me 直连无结果且聚合服务打不开（可能 t.me 被墙）");
 }
 
 async function tgDetail(settings, payload) {
@@ -2776,6 +2814,18 @@ async function loadTgChannelList(params) {
   return tgChannelList(category, page);
 }
 
+function smdlSearchErrorItem(siteName, e) {
+  return {
+    id: "smdl-error-" + siteName,
+    type: "url",
+    title: siteName + "搜索失败：" + smdlStr(e && e.message).slice(0, 60),
+    coverUrl: "", posterPath: "",
+    genreTitle: siteName + " [网盘]",
+    description: smdlStr(e && e.message),
+    link: "smdl://error/" + encodeURIComponent(siteName),
+  };
+}
+
 async function search(params) {
   params = params || {};
   smdlSaveSettings(params);
@@ -2801,9 +2851,9 @@ async function search(params) {
     reboSearch(keyword).catch(function () { return []; }),
     dongpiandiSearch(keyword).catch(function () { return []; }),
     doubanSearch(keyword).catch(function () { return []; }),
-    muouSearch(keyword).catch(function () { return []; }),
-    woggSearch(keyword).catch(function () { return []; }),
-    tgsouSearch(keyword, settings).catch(function () { return []; }),
+    muouSearch(keyword).catch(function (e) { return [smdlSearchErrorItem("木偶", e)]; }),
+    woggSearch(keyword).catch(function (e) { return [smdlSearchErrorItem("玩偶", e)]; }),
+    tgsouSearch(keyword, settings).catch(function (e) { return [smdlSearchErrorItem("TG搜", e)]; }),
   ];
   var results = await Promise.all(jobs);
   var merged = [];
